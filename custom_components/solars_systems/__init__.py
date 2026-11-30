@@ -317,6 +317,25 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 if tmos is not None:
                     pack_data["tmos"] = tmos
 
+                # Capacity & Cycles
+                cap = get_val(f"bms_{p}_capacity")
+                if cap is not None:
+                    pack_data["capacity"] = cap
+                nom_cap = get_val(f"bms_{p}_nominal_capacity")
+                if nom_cap is not None:
+                    pack_data["nominal_capacity"] = nom_cap
+                if "capacity" not in pack_data and "nominal_capacity" in pack_data and "soc" in pack_data:
+                    pack_data["capacity"] = round((pack_data["soc"] * pack_data["nominal_capacity"]) / 100.0, 2)
+                cyc = get_val(f"bms_{p}_cycle_count")
+                if cyc is not None:
+                    try:
+                        pack_data["cycleCount"] = int(cyc)
+                    except (ValueError, TypeError):
+                        pass
+                bal_c = get_val(f"bms_{p}_balance_curr")
+                if bal_c is not None:
+                    pack_data["balanceCurr"] = bal_c
+
                 # Switches / binary states
                 chg = get_bool_val(f"bms_{p}_charging")
                 if chg is not None:

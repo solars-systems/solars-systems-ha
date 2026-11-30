@@ -318,6 +318,24 @@ def _populate_bms_pack_from_base(hass, base_eid_or_prefix: str, p: int) -> dict[
     res[f"bms_{p}_t1"] = match(["temperature_sensor_1", "temp_1", "t1", "battery_temperature"], exclude=["mos", "power_tube"])
     res[f"bms_{p}_t2"] = match(["temperature_sensor_2", "temp_2", "t2"], exclude=["mos", "power_tube"])
     res[f"bms_{p}_tmos"] = match(["power_tube_temperature", "mosfet_temperature", "tmos", "mosfet_temp"])
+    res[f"bms_{p}_capacity"] = match(
+        ["_capacity_remaining", "_remaining_capacity", "capacity_remaining", "remaining_capacity", "capacitate_ramasa"],
+        exclude=["percentage", "procent", "nominal", "total", "rate", "design"]
+    )
+    if not res[f"bms_{p}_capacity"]:
+        res[f"bms_{p}_capacity"] = match(["_capacity", "capacity", "capacitate"], exclude=["percentage", "procent", "nominal", "total", "factor", "rate", "design", "soc", "level", "state_of_charge"])
+    res[f"bms_{p}_nominal_capacity"] = match(
+        ["_total_capacity", "_nominal_capacity", "total_capacity", "nominal_capacity", "capacitate_totala", "capacitate_nominala", "battery_capacity"],
+        exclude=["remaining", "ramasa", "percentage", "procent", "soc"]
+    )
+    res[f"bms_{p}_cycle_count"] = match(
+        ["_charging_cycles", "_cycle_count", "charging_cycles", "cycle_count", "cycles", "cicluri", "cycle", "cicluri_incarcare"],
+        exclude=["time", "interval", "duration"]
+    )
+    res[f"bms_{p}_balance_curr"] = match(
+        ["_balancing_current", "_balance_current", "balancing_current", "balance_current", "curent_balansare"],
+        exclude=["switch", "trigger", "alarm", "setting"]
+    )
 
     # Cell loop with (?!\d) lookahead boundary (cell_1 never matches cell_10..16)
     for c_idx in range(1, 17):
@@ -394,7 +412,11 @@ def _auto_detect_bms_pack(hass, p: int) -> dict[str, Any]:
             "power": pop.get(f"bms_{p}_power"),
             "cell_delta": pop.get(f"bms_{p}_cell_delta"),
             "t1": pop.get(f"bms_{p}_t1"),
-            "tmos": pop.get(f"bms_{p}_tmos")
+            "tmos": pop.get(f"bms_{p}_tmos"),
+            "capacity": pop.get(f"bms_{p}_capacity"),
+            "nominal_capacity": pop.get(f"bms_{p}_nominal_capacity"),
+            "cycle_count": pop.get(f"bms_{p}_cycle_count"),
+            "balance_curr": pop.get(f"bms_{p}_balance_curr")
         }
 
     results: dict[str, Any] = {}
@@ -445,7 +467,7 @@ def _auto_detect_bms_pack(hass, p: int) -> dict[str, Any]:
         if not low.startswith("sensor."):
             continue
         if match_pack(low):
-            if any(k in low for k in ("_state_of_charge", "_soc", "soc", "procent_baterie", "capacity_remaining")) and not any(neg in low for neg in ("invert", "inv", "phone", "ups")):
+            if any(k in low for k in ("_state_of_charge", "_soc", "soc", "procent_baterie")) and not any(neg in low for neg in ("invert", "inv", "phone", "ups", "capacity")):
                 soc_cand = eid
                 break
 
@@ -495,6 +517,10 @@ def _auto_detect_bms_pack(hass, p: int) -> dict[str, Any]:
     results["cell_delta"] = find_ent(["sensor"], ["delta_cell_voltage", "cell_delta", "delta_voltage", "delta"], rf"{prefix_re}.*delta.*(?:cell_voltage|voltage|delta)$")
     results["t1"] = find_ent(["sensor"], ["temperature_sensor_1", "temp_1", "t1", "temperature_1", "battery_temperature", "temperatura_1"], rf"{prefix_re}.*(?:temperature_sensor_1|temp_?1)$")
     results["tmos"] = find_ent(["sensor"], ["power_tube_temperature", "mosfet_temperature", "tmos", "mosfet_temp", "temperatura_mos"], rf"{prefix_re}.*(?:power_tube_temperature|mosfet_temperature|tmos)$")
+    results["capacity"] = find_ent(["sensor"], ["capacity_remaining", "remaining_capacity", "capacity", "capacitate_ramasa"], rf"{prefix_re}.*(?:capacity_remaining|remaining_capacity|capacitate_ramasa)$")
+    results["nominal_capacity"] = find_ent(["sensor"], ["total_capacity", "nominal_capacity", "battery_capacity"], rf"{prefix_re}.*(?:total_capacity|nominal_capacity)$")
+    results["cycle_count"] = find_ent(["sensor"], ["charging_cycles", "cycle_count", "cycles", "cicluri"], rf"{prefix_re}.*(?:charging_cycles|cycle_count|cycles)$")
+    results["balance_curr"] = find_ent(["sensor"], ["balancing_current", "balance_current"], rf"{prefix_re}.*(?:balancing_current|balance_current)$")
 
     return results
 
@@ -1166,6 +1192,24 @@ class SolarsSystemsConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 selector.EntitySelectorConfig(domain="sensor")
             )
 
+            # Capacity & Cycles
+            d_cap = _sc(det.get("capacity"))
+            schema_dict[vol.Optional(f"bms_{p}_capacity", **({"default": d_cap} if d_cap else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+            d_nom_cap = _sc(det.get("nominal_capacity"))
+            schema_dict[vol.Optional(f"bms_{p}_nominal_capacity", **({"default": d_nom_cap} if d_nom_cap else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+            d_cyc = _sc(det.get("cycle_count"))
+            schema_dict[vol.Optional(f"bms_{p}_cycle_count", **({"default": d_cyc} if d_cyc else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+            d_bal_c = _sc(det.get("balance_curr"))
+            schema_dict[vol.Optional(f"bms_{p}_balance_curr", **({"default": d_bal_c} if d_bal_c else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+
         return self.async_show_form(
             step_id="bms",
             data_schema=vol.Schema(schema_dict),
@@ -1792,6 +1836,10 @@ class SolarsSystemsOptionsFlowHandler(config_entries.OptionsFlow):
             saved_delta = self._val(f"bms_{p}_cell_delta")
             saved_t1 = self._val(f"bms_{p}_t1")
             saved_tmos = self._val(f"bms_{p}_tmos")
+            saved_cap = self._val(f"bms_{p}_capacity")
+            saved_nom_cap = self._val(f"bms_{p}_nominal_capacity")
+            saved_cyc = self._val(f"bms_{p}_cycle_count")
+            saved_bal = self._val(f"bms_{p}_balance_curr")
 
             def _sc(val):
                 return val if (val and isinstance(val, str) and val.startswith("sensor.")) else None
@@ -1834,6 +1882,24 @@ class SolarsSystemsOptionsFlowHandler(config_entries.OptionsFlow):
 
             cur_tmos = _sc(saved_tmos or det.get("tmos"))
             schema_dict[vol.Optional(f"bms_{p}_tmos", **({"default": cur_tmos} if cur_tmos else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+
+            # Capacity & Cycles Options
+            cur_cap = _sc(saved_cap or det.get("capacity"))
+            schema_dict[vol.Optional(f"bms_{p}_capacity", **({"default": cur_cap} if cur_cap else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+            cur_nom_cap = _sc(saved_nom_cap or det.get("nominal_capacity"))
+            schema_dict[vol.Optional(f"bms_{p}_nominal_capacity", **({"default": cur_nom_cap} if cur_nom_cap else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+            cur_cyc = _sc(saved_cyc or det.get("cycle_count"))
+            schema_dict[vol.Optional(f"bms_{p}_cycle_count", **({"default": cur_cyc} if cur_cyc else {}))] = selector.EntitySelector(
+                selector.EntitySelectorConfig(domain="sensor")
+            )
+            cur_bal = _sc(saved_bal or det.get("balance_curr"))
+            schema_dict[vol.Optional(f"bms_{p}_balance_curr", **({"default": cur_bal} if cur_bal else {}))] = selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="sensor")
             )
 
